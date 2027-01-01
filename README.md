@@ -1,37 +1,65 @@
-# data-analyst-agent
+# data-analyst-agent — version locale (Ollama / open source)
 
-Conversational data analyst agent built with the Mistral Agents SDK.
+Analyste de données conversationnel qui tourne **100 % en local**, sans clé API Mistral,
+sans plan payant et sans envoi de données : le modèle open source tourne sur votre machine
+via [Ollama](https://ollama.com), et les fichiers CSV restent sur votre disque.
 
-Given a link to a CSV file in Google Drive, it answers natural-language questions with real
-figures computed from the data. Follow-up questions in the same conversation reuse the loaded
-file and the whole context — no need to explain again.
+Donnez-lui le chemin d'un fichier CSV local et posez vos questions en langage naturel.
+Il répond avec des chiffres réels calculés par des outils fixes — **aucune exécution de code
+arbitraire**, pas de sandbox. Les questions de suivi dans la même conversation réutilisent
+le fichier et le contexte, sans que vous ayez à vous réexpliquer.
 
-## How it works
+## Prérequis
 
-1. The agent uses the `google_drive_mcp` connector (acting on behalf of the session user) to
-   locate and read the CSV file.
-2. Four fixed tools, written in this repository, run the analysis with pandas:
-   - `load_csv` — load the file and return its structure (rows, columns, dtypes, preview).
-   - `describe_columns` — per-column type, missing values, and basic statistics.
-   - `filter_rows` — filter rows with AND-combined conditions (=, !=, >, >=, <, <=, in, not in, contains).
-   - `aggregate_by_group` — sum/mean/min/max/count/std per group.
-3. The model only chooses which fixed tool to call: **no arbitrary code execution**, no sandbox.
+1. Installer [Ollama](https://ollama.com) et le démarrer.
+2. Télécharger un modèle **avec support du tool calling**, par exemple :
 
-## Development
+   ```bash
+   ollama pull qwen2.5:7b
+   ```
+
+   Alternatives : `llama3.1:8b`, `qwen2.5:14b` (plus précis, plus gourmand).
+
+## Configuration (variables d'environnement, toutes optionnelles)
+
+| Variable | Défaut | Rôle |
+| --- | --- | --- |
+| `LOCAL_MODEL` | `qwen2.5:7b` | Nom du modèle Ollama |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Endpoint OpenAI-compatible d'Ollama |
+| `OLLAMA_API_KEY` | `ollama` (automatique) | Ollama n'exige pas de clé, une valeur factice suffit |
+
+## Utilisation
 
 ```bash
 uv sync
-uv run pytest
+uv run pytest                                    # tests des outils
+uv run python main.py /chemin/vers/votre.csv     # conversation interactive
 ```
 
-## Deployment
+Au premier message, l'agent charge le fichier avec `load_csv` et en décrit le contenu ;
+ensuite vous pouvez enchaîner :
 
-Managed deployment on Mistral Cloud from this repository:
-
-```bash
-mistral agents deploy
+```
+Vous > quelle est la colonne avec le plus de valeurs manquantes ?
+Vous > filtre les lignes où quantite > 10
+Vous > fais la somme de quantite par region
 ```
 
-The agent acts on behalf of the session user (OBO) through the Google Drive connector, so the
-deployment is hardened automatically. The `google_drive_mcp` connector must be connected by each
-session user in Mistral Studio.
+`/quit` pour quitter. Vous pouvez aussi passer le chemin du CSV plus tard dans la conversation.
+
+## Outils fixes (pandas)
+
+- `load_csv(path)` — structure du fichier : lignes, colonnes, types, aperçu.
+- `describe_columns(path)` — par colonne : type, valeurs manquantes, stats (min/max/mean,
+  valeurs les plus fréquentes pour le texte).
+- `filter_rows(path, conditions)` — filtrage AND (=, !=, >, >=, <, <=, in, not in, contains).
+- `aggregate_by_group(path, group_by, aggregations)` — sum/mean/min/max/count/std par groupe.
+
+Le modèle choisit seulement **quels outils appeler** : il n'écrit jamais de code.
+
+## Limites
+
+- Le modèle local est moins fiable que les grands modèles pour les appels d'outils :
+  si les appels sont incorrects, essayez un modèle plus grand (`qwen2.5:14b`).
+- Fichiers CSV limités à 5 Mo par outil ; les résultats groupés sont plafonnés à 100 groupes.
+- Tout est local : pas de sessions hébergées, pas de traces côté Mistral.

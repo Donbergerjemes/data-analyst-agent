@@ -1,7 +1,7 @@
 [project]
 name = "data-analyst-agent"
 version = "0.1.0"
-description = "Conversational data analyst agent: CSV files from Google Drive, fixed tools only, no arbitrary code execution."
+description = "Local conversational data analyst agent (Ollama open model), fixed CSV tools, no arbitrary code execution."
 requires-python = ">=3.12"
 dependencies = [
     "mistralai-agents>=1.2.1,<1.3",

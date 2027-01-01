@@ -1,3 +1,7 @@
+import pytest
+
+from mistralai import agents
+
 from csv_tools import (
     Aggregation,
     Condition,
@@ -16,8 +20,15 @@ CSV_CONTENT = """date,region,produit,quantite,prix_unitaire
 """
 
 
-def test_load_csv_structure():
-    result = load_csv(CSV_CONTENT)
+@pytest.fixture
+def csv_file(tmp_path):
+    file = tmp_path / "data.csv"
+    file.write_text(CSV_CONTENT, encoding="utf-8")
+    return str(file)
+
+
+def test_load_csv_structure(csv_file):
+    result = load_csv(csv_file)
     assert result["rows"] == 5
     assert result["columns"] == ["date", "region", "produit", "quantite", "prix_unitaire"]
     assert result["dtypes"]["quantite"] == "int64"
@@ -25,8 +36,13 @@ def test_load_csv_structure():
     assert result["preview"][0]["region"] == "Nord"
 
 
-def test_describe_columns_numeric_and_text():
-    result = describe_columns(CSV_CONTENT)
+def test_load_csv_missing_file():
+    with pytest.raises(agents.ToolError, match="not found"):
+        load_csv("/chemin/inexistant/data.csv")
+
+
+def test_describe_columns_numeric_and_text(csv_file):
+    result = describe_columns(csv_file)
     by_name = {entry["column"]: entry for entry in result}
     quantite = by_name["quantite"]
     assert quantite["missing"] == 0
@@ -38,56 +54,46 @@ def test_describe_columns_numeric_and_text():
     assert region["most_common"][0]["count"] == 2
 
 
-def test_filter_rows_equality_and_comparison():
-    result = filter_rows(
-        CSV_CONTENT, [Condition(column="region", op="=", value="Nord")]
-    )
+def test_filter_rows_equality_and_comparison(csv_file):
+    result = filter_rows(csv_file, [Condition(column="region", op="=", value="Nord")])
     assert result["matched_rows"] == 2
     assert result["total_rows"] == 5
 
-    result = filter_rows(
-        CSV_CONTENT, [Condition(column="quantite", op=">=", value="7")]
-    )
+    result = filter_rows(csv_file, [Condition(column="quantite", op=">=", value="7")])
     assert result["matched_rows"] == 2
 
 
-def test_filter_rows_contains_and_in():
-    result = filter_rows(
-        CSV_CONTENT, [Condition(column="produit", op="contains", value="a")]
-    )
+def test_filter_rows_contains_and_in(csv_file):
+    result = filter_rows(csv_file, [Condition(column="produit", op="contains", value="a")])
     assert result["matched_rows"] == 3
 
     result = filter_rows(
-        CSV_CONTENT,
+        csv_file,
         [Condition(column="region", op="in", value=["Nord", "Est"])],
     )
     assert result["matched_rows"] == 3
 
 
-def test_filter_rows_unknown_column():
-    try:
-        filter_rows(CSV_CONTENT, [Condition(column="inconnu", op="=", value="x")])
-    except Exception as exc:
-        assert "inconnu" in str(exc)
-    else:
-        raise AssertionError("Expected an error for an unknown column")
+def test_filter_rows_unknown_column(csv_file):
+    with pytest.raises(agents.ToolError, match="inconnu"):
+        filter_rows(csv_file, [Condition(column="inconnu", op="=", value="x")])
 
 
-def test_aggregate_by_group_sum():
+def test_aggregate_by_group_sum(csv_file):
     result = aggregate_by_group(
-        CSV_CONTENT,
+        csv_file,
         group_by=["region"],
         aggregations=[Aggregation(column="quantite", func="sum")],
     )
     assert result["total_groups"] == 3
     sums = {row["region"]: row["quantite_sum"] for row in result["results"]}
     assert sums == {"Nord": 13, "Sud": 7, "Est": 7}
-    assert all(row["group_rows"] == 2 or row["group_rows"] == 1 for row in result["results"])
+    assert all(row["group_rows"] in (1, 2) for row in result["results"])
 
 
-def test_aggregate_by_group_mean():
+def test_aggregate_by_group_mean(csv_file):
     result = aggregate_by_group(
-        CSV_CONTENT,
+        csv_file,
         group_by=["produit"],
         aggregations=[Aggregation(column="prix_unitaire", func="mean")],
     )
