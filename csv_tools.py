@@ -1,5 +1,6 @@
 import io
 import math
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pandas as pd
@@ -7,11 +8,11 @@ from pydantic import BaseModel, Field
 
 from mistralai import agents
 
-MAX_CSV_CHARS = 5_000_000
+MAX_CSV_BYTES = 5 * 1024 * 1024
 MAX_GROUP_RESULTS = 100
 
-CsvContent = Annotated[
-    str, Field(description="Full text content of the CSV file, as read from Google Drive.")
+CsvPath = Annotated[
+    str, Field(description="Path to the CSV file on the local machine, for example '/home/user/data.csv'.")
 ]
 
 
@@ -28,25 +29,23 @@ class Condition(BaseModel):
     )
 
 
-class Aggregation(BaseModel):
-    """One aggregation to compute for each group."""
-
-    column: str = Field(description="Exact name of the CSV column to aggregate.")
-    func: Literal["sum", "mean", "min", "max", "count", "std"] = Field(
-        description="Aggregation function to apply to the column."
-    )
-
-
-def _read_csv(csv_content: str) -> pd.DataFrame:
-    if not csv_content or not csv_content.strip():
-        raise agents.ToolError("The CSV content is empty. Re-read the file from Google Drive.")
-    if len(csv_content) > MAX_CSV_CHARS:
+def _read_csv(path: str) -> pd.DataFrame:
+    file_path = Path(path).expanduser()
+    if not file_path.is_file():
+        raise agents.ToolError(f"CSV file not found: {path}. Check the path and try again.")
+    if file_path.stat().st_size > MAX_CSV_BYTES:
         raise agents.ToolError(
-            f"The CSV content is too large ({len(csv_content)} characters, limit {MAX_CSV_CHARS}). "
+            f"The CSV file is too large ({file_path.stat().st_size} bytes, limit {MAX_CSV_BYTES}). "
             "Ask for a smaller file or a subset of the data."
         )
     try:
-        df = pd.read_csv(io.StringIO(csv_content))
+        content = file_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise agents.ToolError(f"Could not read the CSV file: {exc}") from exc
+    if not content.strip():
+        raise agents.ToolError("The CSV file is empty. Check the file and try again.")
+    try:
+        df = pd.read_csv(io.StringIO(content))
     except Exception as exc:
         raise agents.ToolError(f"Could not parse the CSV file: {exc}") from exc
     if df.shape[1] == 0:
@@ -94,10 +93,10 @@ def _coerce_value(series: pd.Series, value: Any) -> Any:
 
 
 @agents.tool(model_access="direct")
-def load_csv(csv_content: CsvContent) -> dict:
-    """Load a CSV file's text content and return its structure: row count, column names and
-    types, and a preview of the first rows. Call this first after reading a file from Drive."""
-    df = _read_csv(csv_content)
+def load_csv(path: CsvPath) -> dict:
+    """Load a local CSV file and return its structure: row count, column names and types,
+    and a preview of the first rows. Call this first with the file path the user gives."""
+    df = _read_csv(path)
     return {
         "rows": int(len(df)),
         "columns": [str(c) for c in df.columns],
@@ -107,11 +106,11 @@ def load_csv(csv_content: CsvContent) -> dict:
 
 
 @agents.tool(model_access="direct")
-def describe_columns(csv_content: CsvContent) -> list[dict]:
-    """Describe each column of a CSV file: type, missing values, and basic statistics
+def describe_columns(path: CsvPath) -> list[dict]:
+    """Describe each column of a local CSV file: type, missing values, and basic statistics
     (min/max/mean for numeric columns, number of unique values and most common values
     for text columns)."""
-    df = _read_csv(csv_content)
+    df = _read_csv(path)
     descriptions = []
     for column in df.columns:
         series = df[column]
@@ -136,16 +135,16 @@ def describe_columns(csv_content: CsvContent) -> list[dict]:
 
 @agents.tool(model_access="direct")
 def filter_rows(
-    csv_content: CsvContent,
+    path: CsvPath,
     conditions: Annotated[
         list[Condition],
         Field(description="Row conditions to combine with AND. Filter nothing if empty."),
     ],
     limit: Annotated[int, Field(description="Maximum number of matching rows to return.")] = 20,
 ) -> dict:
-    """Filter CSV rows with AND-combined conditions and return the number of matching rows
-    plus a preview of the first matching rows."""
-    df = _read_csv(csv_content)
+    """Filter rows of a local CSV file with AND-combined conditions and return the number of
+    matching rows plus a preview of the first matching rows."""
+    df = _read_csv(path)
     _check_columns(df, [c.column for c in conditions])
     mask = pd.Series(True, index=df.index)
     for condition in conditions:
@@ -187,30 +186,32 @@ def filter_rows(
 
 @agents.tool(model_access="direct")
 def aggregate_by_group(
-    csv_content: CsvContent,
+    path: CsvPath,
     group_by: Annotated[
-        list[str], Field(description="Column(s) whose values define each group.")
+        str, Field(description="Name of the single column whose values define each group.")
     ],
-    aggregations: Annotated[
-        list[Aggregation],
-        Field(description="Aggregations to compute for each group."),
+    column: Annotated[str, Field(description="Name of the column to aggregate.")],
+    func: Annotated[
+        Literal["sum", "mean", "min", "max", "count", "std"],
+        Field(description="Aggregation function to apply to the column."),
     ],
 ) -> dict:
-    """Compute aggregations (sum, mean, min, max, count, std) per group of one or more CSV
-    columns. Returns the number of groups and one record per group with its row count."""
-    df = _read_csv(csv_content)
-    _check_columns(df, group_by)
-    _check_columns(df, [a.column for a in aggregations])
-    if not aggregations:
-        raise agents.ToolError("At least one aggregation is required.")
-    named = {
-        f"{a.column}_{a.func}": (a.column, a.func) for a in aggregations
-    }
-    named["group_rows"] = (group_by[0], "size")
-    grouped = df.groupby(group_by, dropna=False).agg(**named).reset_index()
-    grouped = grouped.sort_values(f"{aggregations[0].column}_{aggregations[0].func}", ascending=False)
+    """Compute one aggregation (sum, mean, min, max, count, std) of a column, grouped by the
+    values of one other column of a local CSV file. Call it once per aggregation needed.
+    Returns the number of groups and one record per group with its row count."""
+    df = _read_csv(path)
+    _check_columns(df, [group_by, column])
+    value_name = f"{column}_{func}"
+    grouped = (
+        df.groupby(group_by, dropna=False)
+        .agg(**{value_name: (column, func), "group_rows": (group_by, "size")})
+        .reset_index()
+        .sort_values(value_name, ascending=False)
+    )
     total = int(len(grouped))
     return {
+        "group_by": group_by,
+        "aggregate": value_name,
         "total_groups": total,
         "truncated": bool(total > MAX_GROUP_RESULTS),
         "results": _records(grouped, limit=MAX_GROUP_RESULTS),
