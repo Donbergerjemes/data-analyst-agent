@@ -3,7 +3,6 @@ import pytest
 from mistralai import agents
 
 from csv_tools import (
-    Aggregation,
     Condition,
     aggregate_by_group,
     describe_columns,
@@ -80,11 +79,7 @@ def test_filter_rows_unknown_column(csv_file):
 
 
 def test_aggregate_by_group_sum(csv_file):
-    result = aggregate_by_group(
-        csv_file,
-        group_by=["region"],
-        aggregations=[Aggregation(column="quantite", func="sum")],
-    )
+    result = aggregate_by_group(csv_file, group_by="region", column="quantite", func="sum")
     assert result["total_groups"] == 3
     sums = {row["region"]: row["quantite_sum"] for row in result["results"]}
     assert sums == {"Nord": 13, "Sud": 7, "Est": 7}
@@ -92,11 +87,7 @@ def test_aggregate_by_group_sum(csv_file):
 
 
 def test_aggregate_by_group_mean(csv_file):
-    result = aggregate_by_group(
-        csv_file,
-        group_by=["produit"],
-        aggregations=[Aggregation(column="prix_unitaire", func="mean")],
-    )
+    result = aggregate_by_group(csv_file, group_by="produit", column="prix_unitaire", func="mean")
     means = {row["produit"]: row["prix_unitaire_mean"] for row in result["results"]}
     assert means["A"] == 20.5
     assert means["B"] == 15.0

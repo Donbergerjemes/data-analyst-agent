@@ -29,15 +29,6 @@ class Condition(BaseModel):
     )
 
 
-class Aggregation(BaseModel):
-    """One aggregation to compute for each group."""
-
-    column: str = Field(description="Exact name of the CSV column to aggregate.")
-    func: Literal["sum", "mean", "min", "max", "count", "std"] = Field(
-        description="Aggregation function to apply to the column."
-    )
-
-
 def _read_csv(path: str) -> pd.DataFrame:
     file_path = Path(path).expanduser()
     if not file_path.is_file():
@@ -197,28 +188,30 @@ def filter_rows(
 def aggregate_by_group(
     path: CsvPath,
     group_by: Annotated[
-        list[str], Field(description="Column(s) whose values define each group.")
+        str, Field(description="Name of the single column whose values define each group.")
     ],
-    aggregations: Annotated[
-        list[Aggregation],
-        Field(description="Aggregations to compute for each group."),
+    column: Annotated[str, Field(description="Name of the column to aggregate.")],
+    func: Annotated[
+        Literal["sum", "mean", "min", "max", "count", "std"],
+        Field(description="Aggregation function to apply to the column."),
     ],
 ) -> dict:
-    """Compute aggregations (sum, mean, min, max, count, std) per group of one or more columns
-    of a local CSV file. Returns the number of groups and one record per group with its row count."""
+    """Compute one aggregation (sum, mean, min, max, count, std) of a column, grouped by the
+    values of one other column of a local CSV file. Call it once per aggregation needed.
+    Returns the number of groups and one record per group with its row count."""
     df = _read_csv(path)
-    _check_columns(df, group_by)
-    _check_columns(df, [a.column for a in aggregations])
-    if not aggregations:
-        raise agents.ToolError("At least one aggregation is required.")
-    named = {
-        f"{a.column}_{a.func}": (a.column, a.func) for a in aggregations
-    }
-    named["group_rows"] = (group_by[0], "size")
-    grouped = df.groupby(group_by, dropna=False).agg(**named).reset_index()
-    grouped = grouped.sort_values(f"{aggregations[0].column}_{aggregations[0].func}", ascending=False)
+    _check_columns(df, [group_by, column])
+    value_name = f"{column}_{func}"
+    grouped = (
+        df.groupby(group_by, dropna=False)
+        .agg(**{value_name: (column, func), "group_rows": (group_by, "size")})
+        .reset_index()
+        .sort_values(value_name, ascending=False)
+    )
     total = int(len(grouped))
     return {
+        "group_by": group_by,
+        "aggregate": value_name,
         "total_groups": total,
         "truncated": bool(total > MAX_GROUP_RESULTS),
         "results": _records(grouped, limit=MAX_GROUP_RESULTS),

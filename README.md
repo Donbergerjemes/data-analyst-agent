@@ -53,7 +53,8 @@ Vous > fais la somme de quantite par region
 - `describe_columns(path)` — par colonne : type, valeurs manquantes, stats (min/max/mean,
   valeurs les plus fréquentes pour le texte).
 - `filter_rows(path, conditions)` — filtrage AND (=, !=, >, >=, <, <=, in, not in, contains).
-- `aggregate_by_group(path, group_by, aggregations)` — sum/mean/min/max/count/std par groupe.
+- `aggregate_by_group(path, group_by, column, func)` — une agrégation à la fois
+  (sum/mean/min/max/count/std) par valeurs d'une colonne ; à appeler plusieurs fois si besoin.
 
 Le modèle choisit seulement **quels outils appeler** : il n'écrit jamais de code.
 

@@ -27,6 +27,13 @@ Fonctionnement obligatoire :
    fournis, explique-le et propose ce qui est possible avec eux.
 6. Réponds dans la langue de l'utilisateur (français par défaut), de façon claire et concise,
    avec les chiffres clés en premier.
+
+Exemples exacts d'appels d'outils (remplace "data.csv" par le chemin du fichier) :
+- load_csv(path="data.csv")
+- describe_columns(path="data.csv")
+- filter_rows(path="data.csv", conditions=[{"column": "region", "op": "=", "value": "Nord"}])
+- filter_rows(path="data.csv", conditions=[{"column": "quantite", "op": ">", "value": 10}])
+- aggregate_by_group(path="data.csv", group_by="region", column="quantite", func="sum")
 """
 
 agent = agents.Agent(
@@ -44,23 +51,26 @@ agent = agents.Agent(
 
 async def main() -> None:
     session = await agent.start_session()
-    if len(sys.argv) > 1:
-        result = await session.run(
-            f"Le chemin du fichier CSV est {sys.argv[1]}. Charge-le avec load_csv et décris son contenu."
-        )
-        print(result.text if isinstance(result, agents.Completed) else result)
-    print("Conversation avec l'agent local. /quit pour quitter.")
-    while True:
-        try:
-            message = input("Vous > ")
-        except EOFError:
-            break
-        if message.strip().lower() in {"/quit", "/exit"}:
-            break
-        if not message.strip():
-            continue
-        result = await session.run(message)
-        print(result.text if isinstance(result, agents.Completed) else result)
+    try:
+        if len(sys.argv) > 1:
+            result = await session.run(
+                f"Le chemin du fichier CSV est {sys.argv[1]}. Charge-le avec load_csv et décris son contenu."
+            )
+            print(result.text if isinstance(result, agents.Completed) else result)
+        print("Conversation avec l'agent local. /quit pour quitter.")
+        while True:
+            try:
+                message = input("Vous > ")
+            except EOFError:
+                break
+            if message.strip().lower() in {"/quit", "/exit"}:
+                break
+            if not message.strip():
+                continue
+            result = await session.run(message)
+            print(result.text if isinstance(result, agents.Completed) else result)
+    finally:
+        await session.cancel()
 
 
 if __name__ == "__main__":
